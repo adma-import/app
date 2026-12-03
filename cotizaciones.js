@@ -1306,8 +1306,10 @@ async function cotGenerarExcel(ids) {
   if (!window.ExcelJS) { alert('No se cargó la librería de Excel. Revisa tu conexión y recarga la página.'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('A cotizar');
+  // Una columna por foto (en el orden en que se subieron): tantas como tenga la cotización seleccionada con más fotos
+  const nFotos = Math.max(1, ...lista.map(c => (c.imagenes || []).length));
   ws.columns = [
-    { header: 'Imagen de referencia', key: 'img', width: 26 },
+    ...Array.from({ length: nFotos }, (_, i) => ({ header: nFotos > 1 ? `Imagen de referencia ${i + 1}` : 'Imagen de referencia', key: `img${i}`, width: 26 })),
     { header: 'Nombre del producto', key: 'nombre', width: 30 },
     { header: 'Descripción', key: 'desc', width: 50 },
     { header: 'Cantidad', key: 'cant', width: 12 },
@@ -1331,12 +1333,12 @@ async function cotGenerarExcel(ids) {
     });
     fila.height = 105;
     fila.alignment = { vertical: 'middle', wrapText: true };
-    const src = (c.imagenes || [])[0];
-    const d = src ? await cotDimensionesImagen(src) : null;
-    if (d) {
+    for (const [i, src] of (c.imagenes || []).entries()) {
+      const d = await cotDimensionesImagen(src);
+      if (!d) continue;
       const f = Math.min(MAX_W / d.w, MAX_H / d.h, 1);
       const idImg = wb.addImage({ base64: src, extension: 'jpeg' });
-      ws.addImage(idImg, { tl: { col: 0.1, row: fila.number - 1 + 0.08 }, ext: { width: d.w * f, height: d.h * f } });
+      ws.addImage(idImg, { tl: { col: i + 0.1, row: fila.number - 1 + 0.08 }, ext: { width: d.w * f, height: d.h * f } });
     }
   }
   const buf = await wb.xlsx.writeBuffer();
