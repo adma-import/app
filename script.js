@@ -201,7 +201,8 @@ async function actualizarTasasAuto(forzar = false) {
   const hoy = hoyBogota();
   const pendientes = ['usdCop', 'usdRmb'].filter(k => {
     const t = d[k];
-    return !(t && t.modo === 'manual') && (forzar || !t || t.fecha !== hoy);
+    const conMargenViejo = k === 'usdCop' && t && t.modo !== 'manual' && /\(\+/.test(t.fuente || '');   // tasa guardada con el margen anterior (+1 %): se vuelve a consultar
+    return !(t && t.modo === 'manual') && (forzar || !t || t.fecha !== hoy || conMargenViejo);
   });
   if (!pendientes.length) return;
   const n = await consultarTasasOnline();

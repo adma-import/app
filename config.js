@@ -39,7 +39,7 @@ MODULOS: [
 
   TASAS: {
     ZONA: 'America/Bogota',
-    MARGEN_COP_PCT: 1,   // % que se suma al dólar→COP automático (las fuentes gratuitas dan la tasa de referencia, más baja que la de bancos). 0 = sin margen
+    MARGEN_COP_PCT: 0,   // % que se suma al dólar→COP automático. 0 = sin margen (se usa la tasa tal cual la entrega la fuente)
     API_1: 'https://open.er-api.com/v6/latest/USD',
     API_2: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json'
   },
