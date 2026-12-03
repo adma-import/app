@@ -79,7 +79,6 @@ function cotConstruirUI() {
       <label class="login-campo"><span>Cliente proveniente de</span><select id="cotOrigen" required><option value="">Selecciona…</option><option value="Adma Company">Adma Company</option><option value="Groupack">Groupack</option></select></label>
       <label class="login-campo" id="cotComercialWrap" hidden><span>Nombre del comercial que proporcionó el cliente</span><input type="text" id="cotComercial" autocomplete="off"></label>
       <label class="login-campo"><span>Nombre del producto</span><input type="text" id="cotNombreProducto" autocomplete="off" required></label>
-      <label class="login-campo"><span>Descripción del producto</span><textarea id="cotDescripcion" rows="3" required></textarea></label>
       <label class="login-campo"><span>Cantidad</span><input type="text" id="cotCantidad" inputmode="numeric" autocomplete="off" placeholder="Ej: 100 o un rango 50-100" required></label>
       <label class="login-campo"><span>Link</span><input type="url" id="cotLink" placeholder="https://" autocapitalize="none"></label>
       <div class="login-campo"><span>Imágenes de referencia (máx. ${COT_MAX_IMAGENES})</span>
@@ -374,7 +373,6 @@ function cotAbrirEditar(id) {
   document.getElementById('cotOrigen').disabled = !!(c.costos || c.modulo);   // el origen define comisión y módulo: no se cambia si ya tiene costos
   document.getElementById('cotComercial').value = c.comercial || '';
   document.getElementById('cotNombreProducto').value = c.nombreProducto || '';
-  document.getElementById('cotDescripcion').value = c.descripcion || '';
   document.getElementById('cotCantidad').value = cotEsRango(c) ? `${c.cantidadMin}-${c.cantidad}` : String(c.cantidad ?? '');
   document.getElementById('cotLink').value = c.link || '';
   cotImagenesForm = (c.imagenes || []).slice(); cotPintarPrevias();
@@ -399,14 +397,13 @@ async function cotActualizarDatos(id, datos) {
 async function cotGuardarNueva(e) {
   e.preventDefault();
   const cliente = document.getElementById('cotCliente').value.trim();
-  const descripcion = document.getElementById('cotDescripcion').value.trim();
   const nombreProducto = document.getElementById('cotNombreProducto').value.trim();
   const cant = cotLeerCantidad(document.getElementById('cotCantidad').value);
   const link = document.getElementById('cotLink').value.trim();
 
   const origen = document.getElementById('cotOrigen').value;
   const comercial = origen === 'Adma Company' ? document.getElementById('cotComercial').value.trim() : '';
-  if (!cliente || !descripcion) return cotError('cotErrorNueva', 'Escribe el nombre del cliente y la descripción.');
+  if (!cliente) return cotError('cotErrorNueva', 'Escribe el nombre del cliente.');
   if (!nombreProducto) return cotError('cotErrorNueva', 'Escribe el nombre del producto.');
   if (!origen) return cotError('cotErrorNueva', 'Indica de dónde proviene el cliente.');
   if (origen === 'Adma Company' && !comercial) return cotError('cotErrorNueva', 'Escribe el nombre del comercial que proporcionó el cliente.');
@@ -422,7 +419,7 @@ async function cotGuardarNueva(e) {
     if (typeof epAbrirNueva === 'function') {
       epAbrirNueva();
       const v = (id, val) => { document.getElementById(id).value = val; };
-      v('epCliente', cliente); v('epProductoEs', nombreProducto); v('epDescripcion', descripcion); v('epCantidad', cant.min < cant.max ? `${cant.min}-${cant.max}` : String(cant.max)); v('epLink', link);
+      v('epCliente', cliente); v('epProductoEs', nombreProducto); v('epCantidad', cant.min < cant.max ? `${cant.min}-${cant.max}` : String(cant.max)); v('epLink', link);
       if (typeof epImagenes !== 'undefined') { epImagenes = imgs; epPintarPrevias(); }
     }
     return;
@@ -433,6 +430,10 @@ async function cotGuardarNueva(e) {
   const btn = document.getElementById('cotBtnGuardar');
   btn.disabled = true;
   try {
+    // Ya no se pide la descripción: se guarda igual al nombre para que órdenes, Excel y búsquedas sigan teniendo texto.
+    // Al editar, si la cotización tiene una descripción propia (registros anteriores) se conserva.
+    const previa = cotNuevaEditId ? cotLista.find(x => x.id === cotNuevaEditId) : null;
+    const descripcion = previa && previa.descripcion && previa.descripcion !== previa.nombreProducto ? previa.descripcion : nombreProducto;
     const datos = { cliente, origen, comercial, nombreProducto, descripcion, cantidad, cantidadMin: cant.min < cant.max ? cant.min : null, link, imagenes: cotImagenesForm };
     if (cotNuevaEditId) await cotActualizarDatos(cotNuevaEditId, datos);
     else await cotRef().add({
@@ -778,7 +779,7 @@ function cotPintar() {
   const filas = pag.filas.map(c => {
     const est = cotEstadoDe(c);
     const esEP = cotEsEP(c);
-    const producto = esEP ? (c.nombreProducto || c.descripcion) : c.descripcion;
+    const producto = c.nombreProducto || c.descripcion;
     const sel = `<input type="checkbox" class="cot-sel" data-cot-sel="${c.id}"${cotSeleccion.has(c.id) ? ' checked' : ''} aria-label="Seleccionar la cotización de ${cotEsc(c.cliente)}">`;
     return `<tr class="cot-fila${est === 'anulada' ? ' ep-anulada' : ''}" data-cot-toggle="${c.id}" tabindex="0" title="Ver detalle">
       <td class="cot-col-sel">${sel}</td>
@@ -852,7 +853,7 @@ function cotPintarDetalle() {
   const obsEditable = !cotTieneOrden(c) && cotDetalleModo === 'cot';
   const datos = [
     dato('Producto', cotEsc(c.nombreProducto || c.descripcion)),
-    c.nombreProducto ? dato('Descripción', cotEsc(c.descripcion || '')) : '',
+    c.nombreProducto && c.descripcion && c.descripcion !== c.nombreProducto ? dato('Descripción', cotEsc(c.descripcion)) : '',
     dato('Cliente', cotEsc(c.cliente)),
     dato('Cliente de', cotEsc(c.origen || '')),
     dato('Comercial', cotEsc(c.comercial || '')),
@@ -1325,7 +1326,7 @@ async function cotGenerarExcel(ids) {
     const k = c.costos || {};
     const link = cotLinkSeguro(c.link);
     const fila = ws.addRow({
-      nombre: c.nombreProducto || '', desc: c.descripcion, cant: cotEsRango(c) ? `${c.cantidadMin}-${c.cantidad}` : c.cantidad, link: link ? { text: link, hyperlink: link } : null,
+      nombre: c.nombreProducto || '', desc: c.descripcion && c.descripcion !== c.nombreProducto ? c.descripcion : '', cant: cotEsRango(c) ? `${c.cantidadMin}-${c.cantidad}` : c.cantidad, link: link ? { text: link, hyperlink: link } : null,
       pcs: k.unidadesPorCaja ?? null, rmb: k.valorUnidad ?? null, cbm: k.cbmCaja ?? null, peso: k.pesoCaja ?? null
     });
     fila.height = 105;
