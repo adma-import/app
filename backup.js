@@ -46,6 +46,71 @@ function bkHoja(wb, nombre, filas) {
   ws.eachRow((row, n) => { if (n > 1) row.eachCell(c => { if (c.value instanceof Date) c.numFmt = 'yyyy-mm-dd hh:mm'; }); });
 }
 
+/* Hoja principal: una fila por cotización con los datos clave ya calculados (los mismos de la pantalla de detalle). */
+function bkResumen(wb, cotizaciones) {
+  const fecha = c => (c.creadoEn && typeof c.creadoEn.toDate === 'function' ? c.creadoEn.toDate() : null);
+  const n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const filas = cotizaciones.filter(c => c.origen !== 'EasyPack').map(c => {
+    const k = c.costos || {};
+    const r = cotCalculos(c) || {};
+    const R = c.modulo && c.costos ? pgResumen(c) : null;
+    const cop = rmb => (n(rmb) != null && k.usdRmb > 0 && k.usdCop > 0 ? (rmb / k.usdRmb) * k.usdCop : null);
+    const aumentoTxt = n(k.aumentoRmb) != null ? (k.aumentoTipo === 'porcentaje' ? `${k.aumentoRmb} %` : `${k.aumentoRmb} RMB por unidad`) : '';
+    return {
+      fecha: fecha(c),
+      cliente: c.cliente || '',
+      empresa: c.origen || '',
+      comercial: c.comercial || '',
+      producto: c.nombreProducto || c.descripcion || '',
+      estado: COT_ESTADOS[cotEstadoDe(c)] || '',
+      cantidad: n(c.cantidad),
+      upc: n(k.unidadesPorCaja),
+      cajas: n(r.cajas),
+      cbmCaja: n(k.cbmCaja),
+      cbmUnidad: n(k.cbmCaja) != null && k.unidadesPorCaja > 0 ? k.cbmCaja / k.unidadesPorCaja : null,
+      cbmTotal: n(r.cbmTotal),
+      via: c.costos ? (r.viaAerea ? 'Aérea' : 'Marítima') : '',
+      valorUnidad: n(k.valorUnidad),
+      aumento: aumentoTxt,
+      comisionPct: n(r.comisionPct),
+      comisionRmb: n(r.comisionTotal),
+      comisionCop: cop(r.comisionTotal),
+      productoCop: n(r.totalCop),
+      flete360: n(r.logistica360),
+      conFlete: n(r.totalConFlete),
+      estadoPago: R ? PG_ESTADOS[R.estado] : '',
+      pagado: R ? R.pagado : null,
+      pendiente: R ? R.pendiente : null,
+      modulo: c.modulo || '',
+      orden: c.orden && c.orden.booth ? c.orden.booth : '',
+      itemNo: (c.orden && c.orden.itemNo) || c.itemNo || '',
+      shippingMark: (c.orden && c.orden.marca) || c.shippingMark || '',
+      broker: k.broker || '',
+      creadaPor: c.creadoPor || ''
+    };
+  }).sort((a, b) => (b.fecha ? b.fecha.getTime() : 0) - (a.fecha ? a.fecha.getTime() : 0));
+
+  const COLS = [
+    ['Fecha de creación', 'fecha', 17, 'yyyy-mm-dd hh:mm'], ['Cliente', 'cliente', 26], ['Empresa', 'empresa', 14], ['Comercial', 'comercial', 18],
+    ['Producto', 'producto', 34], ['Estado de la cotización', 'estado', 16], ['Cantidad', 'cantidad', 11, '#,##0'], ['Unidades por caja', 'upc', 11, '#,##0'],
+    ['Cantidad de cajas', 'cajas', 11, '#,##0'], ['CBM por caja', 'cbmCaja', 11, '0.0000'], ['CBM por unidad', 'cbmUnidad', 12, '0.000000'], ['CBM total', 'cbmTotal', 11, '0.0000'],
+    ['Vía de transporte', 'via', 11], ['Valor por unidad (RMB)', 'valorUnidad', 14, '#,##0.00'], ['Aumento', 'aumento', 18],
+    ['Comisión (%)', 'comisionPct', 11, '0.00'], ['Comisión (RMB)', 'comisionRmb', 14, '#,##0.00'], ['Comisión (COP)', 'comisionCop', 16, '#,##0.00'],
+    ['Valor del producto sin flete (COP)', 'productoCop', 20, '#,##0.00'], ['Flete 360 (COP)', 'flete360', 18, '#,##0.00'], ['Valor del producto con flete (COP)', 'conFlete', 20, '#,##0.00'],
+    ['Estado de pago', 'estadoPago', 13], ['Pagado (COP)', 'pagado', 16, '#,##0.00'], ['Pendiente (COP)', 'pendiente', 16, '#,##0.00'],
+    ['Módulo', 'modulo', 13], ['Orden de compra No.', 'orden', 12], ['Item No', 'itemNo', 16], ['Shipping Mark', 'shippingMark', 22], ['Broker', 'broker', 16], ['Creada por', 'creadaPor', 16]
+  ];
+  const ws = wb.addWorksheet('Resumen cotizaciones', { views: [{ state: 'frozen', xSplit: 2, ySplit: 1 }] });
+  ws.columns = COLS.map(([header, key, width, fmt]) => ({ header, key, width, style: fmt ? { numFmt: fmt } : {} }));
+  filas.forEach(f => ws.addRow(f));
+  const cab = ws.getRow(1);
+  cab.height = 34;
+  cab.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  cab.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  cab.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0D0D0D' } }; });
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLS.length } };
+}
+
 function bkDescargar(blob, nombre) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -93,7 +158,8 @@ async function bkGenerar() {
 
     const wb = new ExcelJS.Workbook();
     wb.created = new Date();
-    bkHoja(wb, 'Cotizaciones', cotizaciones.filter(c => !esEP(c)).map(c => bkPlano(sinDetalle(c))));
+    bkResumen(wb, cotizaciones);
+    bkHoja(wb, 'Detalle técnico cotizaciones', cotizaciones.filter(c => !esEP(c)).map(c => bkPlano(sinDetalle(c))));
     bkHoja(wb, 'Cotizaciones EasyPack', cotizaciones.filter(esEP).map(c => bkPlano(sinDetalle(c))));
     bkHoja(wb, 'Órdenes de compra', ordenes);
     bkHoja(wb, 'Pagos', pagos);
