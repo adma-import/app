@@ -71,7 +71,7 @@ function aplicarPermisosPorRol(perfil) {
   mostrarModulo(primero ? primero.id : (permitidos.includes('config') ? 'config' : ''));
   cargarLogoGuardado();
   if (permitidos.includes('config')) initEscuchaUsuarios();
-  if (['cotizaciones', 'ordenes-compra', 'adma-company', 'groupack', 'easypack'].some(m => permitidos.includes(m))) initEscuchaCotizaciones();
+  if (['cotizaciones', 'ordenes-compra', 'adma-company', 'groupack'].some(m => permitidos.includes(m))) initEscuchaCotizaciones();
   initEscuchaTasas();
   initEscuchaDatos();
 }
@@ -308,7 +308,7 @@ function pintarDatos(d) {
     DATOS.comisionAdma.toLocaleString('es-CO', { maximumFractionDigits: 2 }) + ' %';
 
   // "Cliente proveniente de": siempre incluye los orígenes base y suma los que se agregaron
-  const guardados = Array.isArray(d.origenes) ? d.origenes.filter(o => typeof o === 'string' && o.trim()) : [];
+  const guardados = Array.isArray(d.origenes) ? d.origenes.filter(o => typeof o === 'string' && o.trim() && o !== 'EasyPack') : [];
   DATOS.origenes = [...new Set([...APP_CONFIG.ORIGENES_BASE, ...guardados])];
   const listaOri = document.getElementById('listaOrigenes');
   listaOri.replaceChildren();

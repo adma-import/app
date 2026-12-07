@@ -46,7 +46,7 @@ function cotConstruirUI() {
       <div class="cot-filtros">
         <input type="search" id="cotBuscar" placeholder="Buscar por cliente, producto, comercial, estado…" aria-label="Buscar cotizaciones" autocomplete="off">
         <label class="cot-filtro"><span>Filtrar por estado</span><select id="cotFiltroEstado" aria-label="Filtrar por estado"><option value="">Todos</option><option value="pendiente">Pendiente</option><option value="cotizada">Cotizada</option><option value="finalizada">Finalizada</option><option value="anulada">Anulada</option></select></label>
-        <label class="cot-filtro"><span>Filtrar por empresa</span><select id="cotFiltroOrigen" aria-label="Filtrar por empresa"><option value="">Todos</option><option>Adma Company</option><option>Groupack</option><option>EasyPack</option></select></label>
+        <label class="cot-filtro"><span>Filtrar por empresa</span><select id="cotFiltroOrigen" aria-label="Filtrar por empresa"><option value="">Todos</option><option>Adma Company</option><option>Groupack</option></select></label>
       </div>
       <p id="cotConteo" class="cot-conteo" aria-live="polite"></p>
       <div class="cot-acciones">
@@ -410,20 +410,6 @@ async function cotGuardarNueva(e) {
   if (!cant) return cotError('cotErrorNueva', 'Escribe la cantidad como un número (100) o como un rango (50-100), mayor que cero.');
   if (cant.min > cant.max) return cotError('cotErrorNueva', 'En el rango, el primer número debe ser menor que el segundo (por ejemplo 50-100).');
   const cantidad = cant.max;
-  if (origen === 'EasyPack' && !cotNuevaEditId) {
-    // Las cotizaciones de EasyPack tienen su propio formulario (nombre en español/inglés, empresa, NIT…): se abre con lo ya escrito
-    if (link && !cotLinkSeguro(link)) return cotError('cotErrorNueva', 'El link debe empezar por http:// o https://');
-    const imgs = cotImagenesForm.slice();
-    cotCerrarTodo();
-    cotIrAEasyPack();
-    if (typeof epAbrirNueva === 'function') {
-      epAbrirNueva();
-      const v = (id, val) => { document.getElementById(id).value = val; };
-      v('epCliente', cliente); v('epProductoEs', nombreProducto); v('epCantidad', cant.min < cant.max ? `${cant.min}-${cant.max}` : String(cant.max)); v('epLink', link);
-      if (typeof epImagenes !== 'undefined') { epImagenes = imgs; epPintarPrevias(); }
-    }
-    return;
-  }
   if (link && !cotLinkSeguro(link)) return cotError('cotErrorNueva', 'El link debe empezar por http:// o https://');
   if (cotImagenesForm.join('').length > COT_MAX_CHARS_TOTAL) return cotError('cotErrorNueva', 'Las imágenes pesan demasiado. Quita alguna.');
 
@@ -797,21 +783,12 @@ function cotPintar() {
     <tbody>${filas}</tbody></table></div>${cotControlesPagina(lista.length, pag)}`;
 }
 
-/* Lleva al módulo EasyPack (sus cotizaciones tienen su propio formulario de costos y PDF) */
-function cotIrAEasyPack() {
-  const enlace = document.querySelector('.sidebar nav a[data-mod="easypack"]');
-  if (!enlace || enlace.style.display === 'none') { alert('No tienes acceso al módulo EasyPack.'); return; }
-  mostrarModulo('easypack');
-  if (typeof cotSubMostrar === 'function') cotSubMostrar('easypack', 'cot');
-}
-
 /* ---------- Pantalla de detalle (reemplaza a la ventana modal) ----------
    modo 'cot': desde Cotizaciones, con todos los botones según el estado. modo 'oc': desde una orden de compra, solo 3 botones. */
 let cotDetalleModo = 'cot';
 function cotAlternar(id, modo = 'cot') {
   const c = cotLista.find(x => x.id === id);
   if (!c) return;
-  if (cotEsEP(c)) { if (typeof epAbrirDetalle === 'function') epAbrirDetalle(id); return; }
   cotDetalleId = id; cotDetalleModo = modo;
   cotPintarDetalle();
   if (cotDetalleId) panAbrir('pan-cot');
@@ -1274,17 +1251,15 @@ function cotActualizarAcciones() {
   const n = sel.length;
   document.getElementById('cotSelTexto').textContent = n ? `${n} seleccionada${n > 1 ? 's' : ''}` : '';
   const clientes = new Set(sel.map(c => cotNorm(c.cliente).trim()));
-  const tieneCostos = c => c.costos || (cotEsEP(c) && c.costosEp && !c.anulada);   // EasyPack guarda sus costos en costosEp
-  const todasConCostos = sel.every(tieneCostos);
-  const mezcla = sel.some(cotEsEP) && sel.some(c => !cotEsEP(c));
+  const todasConCostos = sel.every(c => c.costos);
   const ok = {
     excel: n > 0 && sel.every(c => cotTipoSel(c) === 'excel'),
-    pdf: n > 0 && todasConCostos && clientes.size === 1 && !mezcla,
+    pdf: n > 0 && todasConCostos && clientes.size === 1,
     orden: n > 0 && sel.every(c => cotTipoSel(c) === 'orden')
   };
   const motivo = {
     excel: 'Solo para cotizaciones pendientes',
-    pdf: mezcla ? 'No se pueden mezclar cotizaciones de EasyPack con las de otras empresas' : !todasConCostos ? 'Todas deben tener los costos llenos' : 'Deben ser del mismo cliente',
+    pdf: !todasConCostos ? 'Todas deben tener los costos llenos' : 'Deben ser del mismo cliente',
     orden: 'Solo para cotizaciones finalizadas sin orden de compra'
   };
   [['cotBtnExcelSel', 'excel', `A cotizar - Generar Excel (${n})`],
@@ -1690,9 +1665,9 @@ async function cotGenerarExcelGrupalUna(c) {
    Al mandar una cotización a su módulo se guarda: modulo ('adma-company' | 'groupack'), estado 'finalizada' y pagos: [].
    Cada pago: { id, concepto: 'producto'|'flete'|'todo', monto, montoProducto, montoFlete, fecha, nota, comprobante, por, registradoEn }
    El estado de pago (sin pagar / abonado / pagado) se calcula siempre a partir de los pagos y de los totales de la cotización. */
-const COT_MODULO_DE_ORIGEN = { 'Adma Company': 'adma-company', 'Groupack': 'groupack', 'EasyPack': 'easypack' };
+const COT_MODULO_DE_ORIGEN = { 'Adma Company': 'adma-company', 'Groupack': 'groupack' };
 /* Groupack y EasyPack tienen dos secciones (Cotizaciones | Compras Finalizadas): las compras finalizadas viven en `${módulo}-fin` */
-const pgContenedor = mod => document.getElementById(mod === 'groupack' || mod === 'easypack' ? mod + '-fin' : mod);
+const pgContenedor = mod => document.getElementById(mod === 'groupack' ? mod + '-fin' : mod);
 const cotNombreModulo = id => (APP_CONFIG.MODULOS.find(m => m.id === id) || {}).nombre || id;
 const PG_ESTADOS = { sinpagar: 'Sin pagar', abonado: 'Abonado', pagado: 'Pagado' };
 const PG_CONCEPTOS = { producto: 'Producto', flete: 'Flete', todo: 'Producto + flete' };
@@ -1814,7 +1789,7 @@ function pgConstruirModulo(mod) {
   const sec = pgContenedor(mod);
   if (!sec) return;
   sec.innerHTML = `
-    <div class="cot-barra"><h2 class="cot-titulo">${mod === 'easypack' && typeof EP_LOGO !== 'undefined' ? EP_LOGO : ''}${cotEsc(cotNombreModulo(mod))}${mod === 'groupack' || mod === 'easypack' ? ' · Compras Finalizadas' : ''}</h2>
+    <div class="cot-barra"><h2 class="cot-titulo">${cotEsc(cotNombreModulo(mod))}${mod === 'groupack' ? ' · Compras Finalizadas' : ''}</h2>
       <div class="cot-filtros">
         <input type="search" data-pg-buscar placeholder="Buscar por cliente, flete o estado de pago…" aria-label="Buscar en ${cotEsc(cotNombreModulo(mod))}" autocomplete="off">
         <label class="cot-filtro"><span>Filtrar por pago</span><select data-pg-estado aria-label="Filtrar por estado de pago"><option value="">Todos</option><option value="sinpagar">Sin pagar</option><option value="abonado">Abonado</option><option value="pagado">Pagado</option></select></label>
@@ -1947,9 +1922,7 @@ function pgPintar(mod) {
   const todas = cotLista.filter(c => c.modulo === mod && cotEstadoDe(c) === 'finalizada' && (c.costos || c.costosEp));
   if (!todas.length) {
     conteo.textContent = '';
-    grid.innerHTML = mod === 'easypack'
-      ? `<p class="lista-vacia">Aún no hay compras finalizadas de EasyPack. Se agregan desde la pestaña Cotizaciones de EasyPack, con el botón "Compra finalizada".</p>`
-      : `<p class="lista-vacia">Aún no hay compras finalizadas en este módulo. Se agregan desde Cotizaciones con el botón "Mandar a módulo".</p>`;
+    grid.innerHTML = `<p class="lista-vacia">Aún no hay compras finalizadas en este módulo. Se agregan desde Cotizaciones con el botón "Mandar a módulo".</p>`;
     return;
   }
   const q = cotNorm(sec.querySelector('[data-pg-buscar]').value).split(/\s+/).filter(Boolean);
@@ -2129,8 +2102,7 @@ function initEscuchaCotizaciones() {
   detenerEscuchaCotizaciones();
   cotDesuscribir = cotRef().orderBy('creadoEn', 'desc').onSnapshot(snap => {
     const todas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    cotLista = todas;                                                  // Cotizaciones es el módulo padre: incluye todas las empresas (EasyPack además tiene su módulo propio en easypack.js)
-    if (typeof epRecibir === 'function') epRecibir(todas.filter(c => c.origen === 'EasyPack'));
+    cotLista = todas.filter(c => c.origen !== 'EasyPack');   // el módulo EasyPack se eliminó: sus cotizaciones siguen en la base de datos pero ya no se muestran
     // Si una cotización se borra, sale de la selección
     [...cotSeleccion].forEach(id => { if (!cotLista.some(c => c.id === id)) cotSeleccion.delete(id); });
     cotPintar();
@@ -2145,7 +2117,6 @@ function initEscuchaCotizaciones() {
 function detenerEscuchaCotizaciones() {
   if (cotDesuscribir) { cotDesuscribir(); cotDesuscribir = null; }
   cotLista = [];
-  if (typeof epRecibir === 'function') epRecibir([]);
   cotSeleccion.clear();
   pgPintarTodos();
 }
@@ -3220,8 +3191,8 @@ async function cotGenerarOrdenPrueba(ids) {
 /* ---------- Groupack y EasyPack: Cotizaciones | Compras Finalizadas ----------
    "Cotizaciones" es el módulo padre y muestra todas las empresas. En Groupack, la pestaña Cotizaciones es esa misma vista (se mueve de sitio)
    filtrada por Groupack; en EasyPack, la pestaña Cotizaciones es el módulo propio de EasyPack (easypack.js). */
-const COT_SUBMODULOS = { groupack: 'Groupack', easypack: 'EasyPack' };
-const cotSubActiva = { groupack: 'cot', easypack: 'cot' };
+const COT_SUBMODULOS = { groupack: 'Groupack' };
+const cotSubActiva = { groupack: 'cot' };
 
 function cotArmarSubmodulos() {
   Object.entries(COT_SUBMODULOS).forEach(([mod, nombre]) => {
@@ -3363,11 +3334,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('cotBtnSelVisibles').addEventListener('click', () => cotSeleccionarVisibles());
   document.getElementById('cotBtnPdfSel').addEventListener('click',
-    () => {
-      const sel = cotLista.filter(c => cotSeleccion.has(c.id));
-      if (sel.length && sel.every(cotEsEP) && typeof epGenerarPDF === 'function') epGenerarPDF(sel.map(c => c.id));   // EasyPack tiene su propia plantilla de PDF
-      else cotGenerarPDFCotizacion(sel.reverse());
-    });
+    () => cotGenerarPDFCotizacion(cotLista.filter(c => cotSeleccion.has(c.id)).reverse()));
   document.getElementById('cotBtnOrdenSel').addEventListener('click', () => cotGenerarOrden([...cotSeleccion]));
   document.getElementById('cotBtnOrdenPrueba').addEventListener('click', () => cotGenerarOrdenPrueba([...cotSeleccion]));
   document.getElementById('cotBtnLimpiarSel').addEventListener('click', () => { cotSeleccion.clear(); cotPintar(); });
