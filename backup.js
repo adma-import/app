@@ -61,12 +61,20 @@ async function bkGenerar() {
   btn.disabled = true; const txt = btn.textContent; btn.textContent = 'Generando backup…';
   try {
     const C = APP_CONFIG.COLECCIONES;
-    const leer = async nombre => (await db.collection(nombre).get()).docs.map(d => ({ id: d.id, ...d.data() }));
-    const [cotizaciones, usuarios, usuarioEmail] = await Promise.all([leer('cotizaciones'), leer(C.usuarios), leer(C.usuarioEmail)]);
+    // Cada parte se lee por separado: si las reglas de Firestore no dejan leer alguna, el backup sigue con el resto y lo avisa
+    const fallos = [];
+    const leer = async (nombre, rotulo) => {
+      try { return (await db.collection(nombre).get()).docs.map(d => ({ id: d.id, ...d.data() })); }
+      catch (err) { console.error(`Backup: no se pudo leer ${nombre}`, err); fallos.push(`${rotulo} (${err.code || err.message})`); return []; }
+    };
+    const cotizaciones = await leer('cotizaciones', 'Cotizaciones');
+    if (!cotizaciones.length && fallos.length) throw new Error(fallos.join(', '));
+    const usuarios = await leer(C.usuarios, 'Usuarios');
+    const usuarioEmail = await leer(C.usuarioEmail, 'Accesos usuario-correo');
     const configuracion = {};
     for (const id of BK_DOCS_CONFIG) {
-      const d = await db.collection(C.configuracion).doc(id).get();
-      if (d.exists) configuracion[id] = d.data();
+      try { const d = await db.collection(C.configuracion).doc(id).get(); if (d.exists) configuracion[id] = d.data(); }
+      catch (err) { console.error(`Backup: no se pudo leer configuracion/${id}`, err); fallos.push(`Configuración ${id} (${err.code || err.message})`); }
     }
 
     const esEP = c => c.origen === 'EasyPack';
@@ -98,10 +106,11 @@ async function bkGenerar() {
     bkDescargar(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `backup-adma-${fecha}.xlsx`);
     const json = { generado: new Date().toISOString(), cotizaciones, usuarios, usuario_email: usuarioEmail, configuracion };
     bkDescargar(new Blob([JSON.stringify(bkNormalizar(json), null, 1)], { type: 'application/json' }), `backup-adma-${fecha}-completo.json`);
-    alert(`Backup listo: ${cotizaciones.length} cotizaciones, ${ordenes.length} ítems de órdenes, ${pagos.length} pagos y ${usuarios.length} usuarios.\n\nSe descargaron dos archivos: el Excel y un JSON completo (con imágenes y archivos adjuntos).`);
+    alert(`Backup listo: ${cotizaciones.length} cotizaciones, ${ordenes.length} ítems de órdenes, ${pagos.length} pagos y ${usuarios.length} usuarios.\n\nSe descargaron dos archivos: el Excel y un JSON completo (con imágenes y archivos adjuntos).` +
+      (fallos.length ? `\n\nNo se pudieron incluir (sin permiso de lectura): ${fallos.join(', ')}.` : ''));
   } catch (err) {
     console.error('Error al generar el backup:', err);
-    alert('No se pudo generar el backup. Revisa tu conexión y que tengas permisos de lectura en Firestore.');
+    alert('No se pudo generar el backup.\n\nDetalle: ' + (err.code || err.message || err) + '\n\nEnvíale este detalle al soporte para revisarlo.');
   } finally { btn.disabled = false; btn.textContent = txt; }
 }
 
