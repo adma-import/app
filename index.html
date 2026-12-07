@@ -98,6 +98,12 @@
       </div>
 
       <div class="tabpanel" id="panel-datos" role="tabpanel" aria-labelledby="tab-datos" hidden>
+        <div class="panel" style="margin-bottom:var(--s4)">
+          <div class="cabecera" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <h2 style="border:none;background:none;padding:0;font-size:.95rem">Backup de la información</h2>
+            <button class="btn btn-chico" type="button" id="btnBackup" title="Solo Super usuario">Descargar backup (Excel)</button>
+          </div>
+        </div>
         <div class="panel">
           <div class="cabecera">
             <h2 style="border:none;background:none;padding:0"><button type="button" class="acordeon-btn" aria-expanded="false" aria-controls="cuerpoTasas">Tasas de cambio</button></h2>
@@ -215,5 +221,6 @@
 <script src="script.js"></script>
 <script src="cotizaciones.js"></script>
 <script src="easypack.js"></script>
+<script src="backup.js"></script>
 </body>
 </html>
