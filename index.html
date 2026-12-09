@@ -45,6 +45,7 @@
   </nav>
   <div class="sidebar-pie">
     <div id="menuUsuario" class="menu-usuario" role="menu" hidden>
+      <a href="#" id="btnCambiarPassword" role="menuitem">Cambiar mi contraseña</a>
       <a href="#" id="btnCerrarSesion" role="menuitem">Cerrar sesión</a>
     </div>
     <button type="button" id="btnUsuarioMenu" class="sidebar-usuario-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="menuUsuario" title="Opciones de la cuenta">
@@ -181,6 +182,23 @@
     </section>
 
   </div></main>
+</div>
+
+<div id="modalPassword" class="modal" hidden>
+  <div class="modal-fondo"></div>
+  <form id="formPassword" class="modal-tarjeta" novalidate>
+    <div class="modal-cabecera"><h2 id="modalPasswordTitulo">Cambiar contraseña</h2>
+      <button type="button" class="modal-cerrar" data-cerrar-password aria-label="Cerrar">✕</button></div>
+    <div id="modalPasswordError" class="login-error" role="alert" hidden></div>
+    <p class="cot-dato cot-calc" id="modalPasswordAyuda"></p>
+    <label class="login-campo" id="pwActualWrap"><span>Contraseña actual</span><input type="password" id="pwActual" autocomplete="current-password"></label>
+    <label class="login-campo"><span>Nueva contraseña</span><input type="password" id="pwNueva" autocomplete="new-password" minlength="6"></label>
+    <label class="login-campo"><span>Confirmar nueva contraseña</span><input type="password" id="pwConfirmar" autocomplete="new-password" minlength="6"></label>
+    <div class="modal-acciones">
+      <button type="button" class="btn secundario" data-cerrar-password>Cancelar</button>
+      <button type="submit" class="btn" id="btnGuardarPassword">Cambiar contraseña</button>
+    </div>
+  </form>
 </div>
 
 <div id="modalUsuario" class="modal" hidden>

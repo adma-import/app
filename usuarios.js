@@ -175,7 +175,16 @@ function crearTarjetaUsuario(uid, datos) {
   btnEliminar.textContent = 'Eliminar';
   btnEliminar.addEventListener('click', () => eliminarUsuario(uid, datos));
 
+  // Restablecer contraseña: no aplica a cuentas que inician sesión con un correo real (esas la cambian ellas mismas)
+  const btnPassword = document.createElement('button');
+  btnPassword.className = 'btn secundario btn-chico';
+  btnPassword.type = 'button';
+  btnPassword.textContent = 'Contraseña';
+  btnPassword.title = 'Restablecer la contraseña de este usuario';
+  btnPassword.addEventListener('click', () => abrirModalPassword({ uid, datos }));
+
   if (puedeGestionar(datos)) {
+    if (!(datos.usuario || '').includes('@')) acciones.appendChild(btnPassword);
     acciones.appendChild(btnEditar);
     acciones.appendChild(btnEliminar);
   }
@@ -376,6 +385,118 @@ function mensajeErrorGuardarUsuario(err) {
 }
 
 /* ==============================================================
+   Cambiar / restablecer contraseña
+   --------------------------------------------------------------
+   · Mi contraseña: se pide la actual (Firebase lo exige), se cambia y se cierran TODAS las sesiones de la cuenta, incluida esta.
+   · Contraseña de otro usuario (Super usuario; el Administrador solo para usuarios con rol Usuario): sin backend no se puede cambiar la
+     clave de una cuenta ajena, así que se crea una cuenta nueva con la contraseña nueva, se pasa el perfil a ella y se borra el perfil
+     anterior. Las sesiones abiertas de esa persona se cierran en el acto y su usuario de acceso sigue siendo el mismo.
+   ============================================================== */
+let pwObjetivo = null;   // { uid, datos } del usuario cuya contraseña se restablece; null = mi propia contraseña
+
+function pwError(msg) { const e = document.getElementById('modalPasswordError'); e.textContent = msg || ''; e.hidden = !msg; }
+
+function abrirModalPassword(objetivo) {
+  pwObjetivo = objetivo || null;
+  document.getElementById('formPassword').reset();
+  pwError('');
+  document.getElementById('modalPasswordTitulo').textContent = pwObjetivo ? `Restablecer contraseña · ${pwObjetivo.datos.nombre || pwObjetivo.datos.usuario}` : 'Cambiar mi contraseña';
+  document.getElementById('modalPasswordAyuda').textContent = pwObjetivo
+    ? 'Escribe la nueva contraseña. Se cerrarán todas las sesiones abiertas de este usuario y deberá entrar con la nueva.'
+    : 'Se cerrarán todas tus sesiones abiertas, incluida esta, y tendrás que entrar con la nueva contraseña.';
+  document.getElementById('pwActualWrap').hidden = !!pwObjetivo;
+  document.getElementById('modalPassword').hidden = false;
+  document.getElementById(pwObjetivo ? 'pwNueva' : 'pwActual').focus();
+}
+
+function cerrarModalPassword() {
+  document.getElementById('modalPassword').hidden = true;
+  document.getElementById('formPassword').reset();
+  pwError('');
+  pwObjetivo = null;
+}
+
+async function cambiarMiPassword(actual, nueva) {
+  const user = auth.currentUser;
+  if (!user || !user.email) throw { code: 'validacion/sesion', message: 'No hay una sesión activa.' };
+  await user.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(user.email, actual));
+  await user.updatePassword(nueva);
+  // Sube la versión de sesión: las demás sesiones abiertas (y esta) se cierran solas
+  try {
+    await db.collection(APP_CONFIG.COLECCIONES.usuarios).doc(user.uid).update({
+      sesionVersion: firebase.firestore.FieldValue.increment(1),
+      passwordCambiadoEn: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } catch (err) { console.warn('No se pudo subir la versión de sesión (Firebase igualmente cierra las otras sesiones al renovar su token):', err); }
+  await cerrarSesionForzada('Contraseña cambiada. Inicia sesión con la nueva contraseña.');
+}
+
+async function restablecerPasswordUsuario(uid, datos, password) {
+  const refPerfil = db.collection(APP_CONFIG.COLECCIONES.usuarios).doc(uid);
+  const snap = await refPerfil.get();
+  if (!snap.exists) throw { code: 'validacion/no-existe', message: 'Ese usuario ya no existe.' };
+  const perfil = snap.data();
+  const emailViejo = (await buscarEmailPorUsuario(datos.usuario)) || '';
+  const authSec = obtenerAppSecundaria().auth();
+  let cred = null, emailNuevo = '';
+  for (let intento = 0; intento < 30 && !cred; intento++) {
+    emailNuevo = correoInternoDesdeUsuario(datos.usuario, intento);
+    if (emailNuevo === emailViejo) continue;
+    try { cred = await authSec.createUserWithEmailAndPassword(emailNuevo, password); }
+    catch (err) { if (err.code !== 'auth/email-already-in-use') throw err; }
+  }
+  if (!cred) throw { code: 'validacion/sin-correo', message: 'No se pudo preparar la cuenta nueva. Inténtalo de nuevo.' };
+  try {
+    const batch = db.batch();
+    batch.set(db.collection(APP_CONFIG.COLECCIONES.usuarios).doc(cred.user.uid), {
+      ...perfil,
+      sesionVersion: (perfil.sesionVersion || 0) + 1,
+      passwordCambiadoEn: firebase.firestore.FieldValue.serverTimestamp(),
+      passwordCambiadoPor: sesionActual ? sesionActual.nombre : ''
+    });
+    batch.set(db.collection(APP_CONFIG.COLECCIONES.usuarioEmail).doc(datos.usuario), { email: emailNuevo });
+    batch.delete(refPerfil);                                  // al borrar el perfil anterior, sus sesiones abiertas se cierran
+    await batch.commit();
+  } catch (err) {
+    await cred.user.delete().catch(() => {});                 // se deshace la cuenta nueva para no dejarla huérfana
+    throw err;
+  } finally { await authSec.signOut().catch(() => {}); }
+}
+
+async function manejarSubmitPassword(e) {
+  e.preventDefault();
+  const nueva = document.getElementById('pwNueva').value, conf = document.getElementById('pwConfirmar').value;
+  const actual = document.getElementById('pwActual').value;
+  if (!pwObjetivo && !actual) return pwError('Escribe tu contraseña actual.');
+  if (nueva.length < 6) return pwError('La nueva contraseña debe tener al menos 6 caracteres.');
+  if (nueva !== conf) return pwError('Las contraseñas no coinciden.');
+  if (!pwObjetivo && nueva === actual) return pwError('La nueva contraseña debe ser distinta de la actual.');
+  const btn = document.getElementById('btnGuardarPassword');
+  btn.disabled = true;
+  try {
+    if (pwObjetivo) {
+      const { uid, datos } = pwObjetivo;
+      if (!puedeGestionar(datos)) throw { code: 'validacion/permiso', message: 'No tienes permiso para cambiar la contraseña de este usuario.' };
+      await restablecerPasswordUsuario(uid, datos, nueva);
+      cerrarModalPassword();
+      alert(`Contraseña restablecida para ${datos.nombre || datos.usuario}. Sus sesiones abiertas se cerraron y debe entrar con la nueva contraseña.`);
+    } else {
+      await cambiarMiPassword(actual, nueva);
+      cerrarModalPassword();
+    }
+  } catch (err) {
+    console.error('Error al cambiar la contraseña:', err);
+    if (err.code && err.code.startsWith('validacion/')) pwError(err.message);
+    else if (['auth/wrong-password', 'auth/invalid-credential'].includes(err.code)) pwError('La contraseña actual no es correcta.');
+    else if (err.code === 'auth/weak-password') pwError('La contraseña es muy débil (mínimo 6 caracteres).');
+    else if (err.code === 'auth/too-many-requests') pwError('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.');
+    else if (err.code === 'auth/network-request-failed') pwError('No hay conexión con el servidor. Revisa tu internet.');
+    else if (err.code === 'permission-denied') pwError('Las reglas de Firestore no permiten este cambio.');
+    else pwError('No se pudo cambiar la contraseña. Inténtalo de nuevo.');
+  } finally { btn.disabled = false; }
+}
+
+/* ==============================================================
    Eliminar usuario
    ============================================================== */
 async function eliminarUsuario(uid, datos) {
@@ -414,6 +535,10 @@ function initUsuarios() {
   btnAgregarUsuario.addEventListener('click', abrirModalCreacion);
   formUsuario.addEventListener('submit', manejarSubmitUsuario);
   campoRol.addEventListener('change', actualizarVisibilidadModulos);
+
+  document.getElementById('formPassword').addEventListener('submit', manejarSubmitPassword);
+  document.querySelectorAll('[data-cerrar-password]').forEach(el => el.addEventListener('click', cerrarModalPassword));
+  document.getElementById('btnCambiarPassword').addEventListener('click', e => { e.preventDefault(); abrirModalPassword(null); });
 
   modalUsuario.querySelectorAll('[data-cerrar-modal]').forEach(el => {
     el.addEventListener('click', cerrarModalUsuario);

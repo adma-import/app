@@ -1,5 +1,24 @@
 
 let sesionActual = null; // Perfil del usuario logueado: { uid, usuario, nombre, rol, ... }
+let desuscribirPerfil = null;   // escucha en vivo del perfil propio: cierra la sesión si cambian la contraseña o eliminan el usuario
+let avisoLogin = null;          // mensaje que se muestra en la pantalla de login tras un cierre forzado
+let loginManual = false;        // true justo después de escribir usuario y contraseña (reinicia la versión de sesión de este equipo)
+
+/* Cierra la sesión de este equipo y muestra un aviso en el login. */
+async function cerrarSesionForzada(mensaje) {
+  avisoLogin = mensaje || null;
+  try { await auth.signOut(); } catch (err) { console.error('Error al cerrar sesión:', err); }
+}
+
+/* sesionVersion (en usuarios/{uid}) sube cada vez que se cambia la contraseña. Si cambia, todas las sesiones abiertas se cierran. */
+function vigilarSesion(perfil) {
+  if (desuscribirPerfil) { desuscribirPerfil(); desuscribirPerfil = null; }
+  const base = perfil.sesionVersion || 0;
+  desuscribirPerfil = db.collection(APP_CONFIG.COLECCIONES.usuarios).doc(perfil.uid).onSnapshot(snap => {
+    if (!snap.exists || snap.data().activo === false) { cerrarSesionForzada('Tu acceso fue modificado. Inicia sesión de nuevo.'); return; }
+    if ((snap.data().sesionVersion || 0) !== base) cerrarSesionForzada('Se cambió la contraseña de tu cuenta. Inicia sesión con la nueva contraseña.');
+  }, err => console.error('No se pudo vigilar la sesión:', err));
+}
 
 /* ---------- Referencias al DOM (se llenan en initAuth) ---------- */
 let loginScreen, appShell, formLogin, loginUsuarioInput, loginPasswordInput,
@@ -130,6 +149,7 @@ async function manejarSubmitLogin(e) {
       mostrarErrorLogin('Usuario o contraseña incorrectos.');
       return;
     }
+    loginManual = true;
     await auth.signInWithEmailAndPassword(email, password);
     // A partir de aquí, onAuthStateChanged (más abajo) se encarga de
     // cargar el perfil y mostrar la aplicación.
@@ -203,14 +223,28 @@ function initEscuchaSesion() {
         ocultarSplash();
         return;
       }
+      // Sesión guardada en este equipo: si la contraseña cambió después de abrirla, se cierra (sin tener que esperar a que venza el token)
+      const claveVersion = 'adma_sv_' + firebaseUser.uid, versionActual = perfil.sesionVersion || 0;
+      let guardada = null;
+      try { guardada = loginManual ? null : localStorage.getItem(claveVersion); } catch (e) { /* sin almacenamiento */ }
+      loginManual = false;
+      if (guardada !== null && Number(guardada) !== versionActual) {
+        avisoLogin = 'Se cambió la contraseña de tu cuenta. Inicia sesión con la nueva contraseña.';
+        await auth.signOut();
+        return;
+      }
+      try { localStorage.setItem(claveVersion, String(versionActual)); } catch (e) { /* sin almacenamiento */ }
       sesionActual = perfil;
+      vigilarSesion(perfil);
       pintarUsuarioEnUI(perfil);
       if (typeof aplicarPermisosPorRol === 'function') aplicarPermisosPorRol(perfil);
       mostrarApp();
     } else {
       sesionActual = null;
+      if (desuscribirPerfil) { desuscribirPerfil(); desuscribirPerfil = null; }
       if (typeof alCerrarSesion === 'function') alCerrarSesion();
       mostrarLogin();
+      if (avisoLogin) { mostrarErrorLogin(avisoLogin); avisoLogin = null; }
     }
     ocultarSplash();
   });
